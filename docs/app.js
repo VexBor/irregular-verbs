@@ -33,7 +33,7 @@ const sayAll = v => say([0, 1, 2].map(i => `${v.id}-${i}`));
 // На комп'ютері з server.js вимову перевіряє Whisper, на GitHub Pages: розпізнавання браузера.
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname), SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let mic = null;
-function stopMic() { if (mic) { mic.cancelled = true; mic.finish(); mic = null; } document.querySelectorAll(".listening").forEach(b => { b.classList.remove("listening"); b.textContent = b.dataset.label; }); }
+function stopMic() { if (mic) { mic.cancelled = true; mic.finish(); mic = null; } document.querySelectorAll(".listening").forEach(b => { b.classList.remove("listening"); label(b, b.dataset.label); }); }
 function note(t, cls = "") { const m = $("#msg"); if (m) { m.textContent = t; m.className = "msg " + cls; } }
 const micErrors = { NotAllowedError: "Немає доступу до мікрофона. Дозволь його для цього сайту в браузері.", NotFoundError: "Мікрофон не знайдено.", NotReadableError: "Мікрофон зайнятий іншою програмою." };
 // Записує, доки людина не замовкне (або 5 секунд), і повертає звук: 16 кГц, моно, 16 біт.
@@ -85,6 +85,7 @@ function browserListen(m, v, i) {
       if (ok && /read$/.test(v.id)) tell("Слово розпізнано. Але /riːd/ і /red/ пишуться однаково, тож різницю перевір на слух.", "ok");
       else if (ok) tell(`Добре! Почуто «${shown(v.forms[i])}».`, "ok");
       else tell(`Почуто «${heard[0]}». Послухай і повтори.`, "bad");
+      if (ok && mic === m) passed(i);
     };
     r.onerror = e => tell(srErrors[e.error] || "Помилка розпізнавання: " + e.error, "bad");
     r.onend = () => { if (!answered) tell("Не вдалося розібрати. Спробуй ще раз."); done(); };
@@ -97,29 +98,60 @@ async function listen(btn, v, i) {
   stopSound();
   if (LOCAL && !navigator.mediaDevices) return note("Відкрий сайт за адресою http://localhost:8000, інакше мікрофон не працює.", "bad");
   const m = mic = { finish() {} };
-  btn.dataset.label = btn.textContent; btn.textContent = "Слухаю…"; btn.classList.add("listening"); note("Вмикаю мікрофон…");
+  label(btn, "Слухаю…"); btn.classList.add("listening"); note("Вмикаю мікрофон…");
   m.started = () => { if (mic === m) note("Говори: " + shown(v.forms[i])); };
   try {
     if (!LOCAL) return await browserListen(m, v, i);
     const pcm = await record(m); if (!pcm || mic !== m) return;
-    btn.textContent = "Перевіряю…"; note("Перевіряю…");
+    label(btn, "Перевіряю…"); note("Перевіряю…");
     const res = await fetch("/hear", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...soundCheck(v, i), audio: base64(pcm) }) });
     const r = await res.json(); if (mic !== m) return;
     if (!res.ok) note("Не вдалося перевірити: " + r.error, "bad");
     else if (r.silent) note("Нічого не чути. Спробуй ще раз, ближче до мікрофона.");
-    else if (r.ok) note(`Добре! Це звучить як «${shown(v.forms[i])}».`, "ok");
+    else if (r.ok) { note(`Добре! Це звучить як «${shown(v.forms[i])}».`, "ok"); passed(i); }
     else note(r.other ? "Це не схоже на потрібне слово. Послухай і повтори." : `Більше схоже на «${r.best}». Послухай і повтори.`, "bad");
   } catch (e) { if (mic === m) note(micErrors[e.name] || "Не вдалося перевірити. Чи працює сервер?", "bad"); }
   finally { if (mic === m) { mic = null; stopMic(); } }
 }
 
 /* ---------- Картка з трьома формами ---------- */
-const NAMES = ["Інфінітив", "Минулий час (Past Simple)", "Дієприкметник (Past Participle)"];
-const card = (v, withMic = true) => `<div class="forms">${v.forms.map((f, i) => `<div class="row f${i}"><div><span class="dim">${NAMES[i]}</span><div class="word" lang="en">${shown(f)}</div><span class="dim">/${v.ipa[i]}/</span></div>
-<button data-say="${v.id}" data-i="${i}" aria-label="Послухати ${f}">Слухати</button>${withMic ? `<button data-mic="${v.id}" data-i="${i}" aria-label="Сказати ${f}">Сказати</button>` : ""}</div>`).join("")}</div>
-<div class="stack"><button data-say="${v.id}" data-i="all">Слухати всі три</button></div>
+const NAMES = ["Інфінітив", "Past Simple", "Past Participle"];
+const ICON = {
+  sound: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>',
+  mic: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>'
+};
+// Ділить слово на [початок, те, що змінилося, кінець] відносно іншої форми.
+function change(word, other) {
+  if (word === other) return [word, "", ""];
+  const max = Math.min(word.length, other.length); let p = 0, q = 0;
+  while (p < max && word[p] === other[p]) p++;
+  while (q < max - p && word[word.length - 1 - q] === other[other.length - 1 - q]) q++;
+  if (p > 0 && p + q === word.length && other.length > word.length) p--; // meet → met: літера зникла, виділяємо сусідню
+  if (!p) q = 0; // інше слово цілком: go → went
+  return [word.slice(0, p), word.slice(p, word.length - q), word.slice(word.length - q)];
+}
+// Форма з виділеною зміною. Однакові форми мають однаковий колір.
+function form(v, i) {
+  const base = v.forms[0], next = v.forms[1].split("/")[0], color = v.forms.indexOf(v.forms[i]);
+  return v.forms[i].split("/").map(w => {
+    let [a, b, c] = change(w, i ? base : next);
+    if (!i && next.startsWith(base)) [a, b, c] = [base, "", ""]; // learn → learnt: інфінітив не змінився
+    else if (!i && a.length > 1 && b && next === a + c) [a, b] = [a.slice(0, -1), a.slice(-1) + b]; // meet → met
+    return a + (b ? `<em class="c${color}">${b}</em>` : "") + c;
+  }).join(" / ");
+}
+const card = (v, micFirst) => `<div class="forms" style="--n:${Math.max(...v.forms.map(f => shown(f).length))}">${v.forms.map((f, i) => `<button class="row" data-pick="${i}" data-id="${v.id}" aria-pressed="${i === 0}"><span><span class="word" lang="en">${form(v, i)}</span><span class="dim">${NAMES[i]} /${v.ipa[i]}/</span></span>${ICON.sound}</button>`).join("")}</div>
 <div id="msg" class="msg" role="status"></div>
-<p><span lang="en">${v.ex}</span> <button data-say="${v.id}" data-i="ex">Слухати приклад</button></p>`;
+<button id="mic" class="${micFirst ? "main" : "wide"}" data-mic="${v.id}" data-i="0">${ICON.mic}<span class="lbl">Сказати «${shown(v.forms[0])}»</span></button>
+<button class="line" data-say="${v.id}" data-i="all"><span>Послухати всі три</span>${ICON.sound}</button>
+<button class="line" data-say="${v.id}" data-i="ex"><span lang="en">${v.ex}</span>${ICON.sound}</button>`;
+const label = (b, t) => { (b.querySelector(".lbl") || b).textContent = t; };
+function pick(i) { // яку форму вимовляти
+  document.querySelectorAll(".row").forEach((r, k) => r.setAttribute("aria-pressed", k === i));
+  const b = $("#mic"), t = `Сказати «${shown(byId(b.dataset.mic).forms[i])}»`;
+  b.dataset.i = i; b.dataset.label = t; if (!b.classList.contains("listening")) label(b, t);
+}
+function passed(i) { document.querySelectorAll(".row")[i]?.classList.add("passed"); if (i < 2) pick(i + 1); }
 
 /* ---------- Навчання ---------- */
 let Q = null, total = 0, finished = 0, cur = null;
@@ -131,8 +163,9 @@ const newLeft = () => S.newDay === today() ? S.perDay - S.newCount : S.perDay;
 function home() {
   Q = null;
   const d = due().length, n = fresh(newLeft()).length, known = VERBS.filter(v => (S.v[v.id]?.b || 0) >= 4).length, started = Object.keys(S.v).length;
+  const first = d + n && (fresh(newLeft()).find(v => v.forms[0] !== v.forms[1]) || byId("sing"));
   app.innerHTML = `<h1>${d + n ? "Заняття на сьогодні" : "На сьогодні все"}</h1>
-<p>${d + n ? `Повторити: ${d}. Нових: ${n}.` : "Наступні повторення будуть, коли слова почнуть забуватися: саме тоді вони найкорисніші."}</p>
+${first ? `<p class="hero" lang="en" aria-hidden="true">${[0, 1, 2].map(i => `<span>${form(first, i)}</span>`).join("")}</p>` : ""}<p>${d + n ? `Повторити: ${d}. Нових: ${n}.` : "Наступні повторення будуть, коли слова почнуть забуватися: саме тоді вони найкорисніші."}</p>
 <div class="stack">${d + n ? `<button class="main" data-do="start">Почати</button>` : fresh(1).length ? `<button data-do="extra">Вивчити ще ${Math.min(S.perDay, fresh(99).length)}</button>` : ""}</div>
 <p class="dim">Розпочато ${started} з ${VERBS.length}. Добре засвоєно: ${known}.</p>
 <h2>Як це працює</h2>
@@ -151,12 +184,12 @@ function step() {
   const { v } = cur;
   if (cur.intro) {
     const g = GROUPS[v.g];
-    app.innerHTML = `${bar()}<p class="dim">Нове дієслово. ${g.name}: ${g.hint}</p><h1>${v.uk}</h1>${card(v)}<button class="main" data-do="next">Далі</button>`;
+    app.innerHTML = `${bar()}<p class="dim">Нове. ${g.name}. ${g.hint}</p><h1>${v.uk}</h1>${card(v)}<button class="main" data-do="next">Далі</button>`;
     sayAll(v);
   } else {
     const inp = 'autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" lang="en"';
-    app.innerHTML = `${bar()}<p class="dim">Згадай дві форми</p><h1><span lang="en">${v.id}</span>: ${v.uk}</h1>
-<form id="quiz"><label>Минулий час<input id="a1" ${inp} enterkeyhint="next"></label><label>Дієприкметник<input id="a2" ${inp} enterkeyhint="done"></label>
+    app.innerHTML = `${bar()}<p class="dim">Згадай дві форми</p><h1>${v.uk}</h1><p class="ask" lang="en">${v.id}</p>
+<form id="quiz"><label class="q1">Past Simple<input id="a1" ${inp} enterkeyhint="next"></label><label class="q2">Past Participle<input id="a2" ${inp} enterkeyhint="done"></label>
 <button class="main">Перевірити</button></form>`;
     $("#a1").focus();
   }
@@ -172,7 +205,7 @@ function check() {
   }
   if (good) finished++;
   else Q.splice(Math.min(3, Q.length), 0, { v, again: true });
-  app.innerHTML = `${bar()}<h1 class="${good ? "ok" : "bad"}" role="status">${good ? "Правильно" : "Ще ні"}</h1><p id="yours"></p>${card(v)}<button class="main" data-do="next">Далі</button>`;
+  app.innerHTML = `${bar()}<h1 role="status"><span class="${good ? "ok" : "bad"}">${good ? "Правильно" : "Ще ні"}</span>: ${v.uk}</h1><p id="yours"></p>${card(v)}<button class="main" data-do="next">Далі</button>`;
   if (!good) $("#yours").textContent = "Твоя відповідь: " + a.map(x => x.trim() || "порожньо").join(", ") + ". Це слово скоро повернеться.";
   scrollTo(0, 0); $("[data-do=next]").focus({ preventScroll: true }); sayAll(v);
 }
@@ -182,7 +215,7 @@ let sp = null;
 function speak(v) {
   const known = VERBS.filter(x => S.v[x.id]), pool = (known.length > 2 ? known : VERBS).filter(x => x !== sp);
   sp = v || pool[Math.floor(Math.random() * pool.length)];
-  app.innerHTML = `<h1>${sp.uk}</h1><p class="dim">Послухай, натисни «Сказати» і повтори вголос.</p>${card(sp)}<button class="main" data-do="other">Інше дієслово</button>
+  app.innerHTML = `<h1>${sp.uk}</h1><p class="dim">Натисни на форму, щоб почути її, а потім скажи сам.</p>${card(sp, true)}<button class="wide" data-do="other">Інше дієслово</button>
 <p class="dim" style="margin-top:18px">${LOCAL ? "Сайт порівнює твою вимову з потрібним словом і схожими на нього. Записи не залишають цей комп'ютер і не зберігаються." : "Вимову перевіряє розпізнавання, вбудоване в браузер. Chrome зазвичай надсилає запис на сервери Google."} Перевірка може помилятися, тож звіряйся і на слух.</p>`;
   scrollTo(0, 0);
 }
@@ -192,7 +225,7 @@ function list() {
     const q = $("#find").value.trim().toLowerCase();
     $("#items").innerHTML = GROUPS.map((g, i) => {
       const vs = VERBS.filter(v => v.g === i && (v.forms.join(" ") + " " + v.uk).toLowerCase().includes(q));
-      return vs.length ? `<h2>${g.name}</h2><p class="dim">${g.hint}</p>` + vs.map(v => `<button class="item" data-open="${v.id}"><span lang="en"><b>${v.id}</b>${shown(v.forms[1])}, ${shown(v.forms[2])}</span><span>${v.uk}</span></button>`).join("") : "";
+      return vs.length ? `<h2>${g.name}</h2><p class="dim">${g.hint}</p>` + vs.map(v => `<button class="item" data-open="${v.id}"><span lang="en">${[0, 1, 2].map(i => `<b>${form(v, i)}</b>`).join(" ")}</span><span>${v.uk}</span></button>`).join("") : "";
     }).join("") || "<p>Нічого не знайдено.</p>";
   };
   $("#find").oninput = draw; draw();
@@ -213,6 +246,7 @@ function tab(t, v) {
 document.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
   if (d.tab) tab(d.tab);
+  else if (d.pick) { say(`${d.id}-${d.pick}`); pick(+d.pick); }
   else if (d.open) tab("speak", byId(d.open));
   else if (d.say) { const v = byId(d.say); d.i === "all" ? sayAll(v) : say(`${v.id}-${d.i}`); }
   else if (d.mic) listen(b, byId(d.mic), +d.i);
