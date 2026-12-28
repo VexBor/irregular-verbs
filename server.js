@@ -1,7 +1,7 @@
 // Запуск: node server.js. Сайт доступний лише з цього комп'ютера.
 const http = require("http"), fs = require("fs"), path = require("path"), { spawn } = require("child_process");
 const PORT = 8000, PUB = path.join(__dirname, "docs"), VOICE = path.join(__dirname, "voice");
-const FILES = { "/": ["index.html", "text/html"], "/app.js": ["app.js", "text/javascript"], "/verbs.js": ["verbs.js", "text/javascript"], "/style.css": ["style.css", "text/css"] };
+const FILES = { "/": ["index.html", "text/html"], "/app.js": ["app.js", "text/javascript"], "/verbs.js": ["verbs.js", "text/javascript"], "/sync.js": ["sync.js", "text/javascript"], "/firebase-config.js": ["firebase-config.js", "text/javascript"], "/style.css": ["style.css", "text/css"] };
 
 // Перевірка вимови: окремий процес Python, що живе разом із сервером.
 let worker, seq = 0; const waiting = new Map();

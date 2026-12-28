@@ -3,7 +3,8 @@ const DAYS = [0, 1, 3, 7, 16, 35]; // інтервали повторення в
 const today = () => { const d = new Date(); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5); };
 let S = { v: {}, rate: 0.85, perDay: 6, newDay: 0, newCount: 0 };
 try { Object.assign(S, JSON.parse(localStorage.getItem("verbs") || "{}")); } catch {}
-const save = () => { try { localStorage.setItem("verbs", JSON.stringify(S)); } catch {} };
+const store = () => { try { localStorage.setItem("verbs", JSON.stringify(S)); } catch {} };
+const save = () => { store(); later(); };
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const byId = id => VERBS.find(v => v.id === id);
 const shown = s => s.replace("/", " / ");
@@ -201,7 +202,7 @@ function check() {
   if (!cur.again) {
     if (!st) { if (S.newDay !== today()) { S.newDay = today(); S.newCount = 0; } S.newCount++; }
     const b = good ? Math.min((st?.b || 0) + 1, DAYS.length - 1) : 1;
-    S.v[v.id] = { b, due: today() + DAYS[b] }; save();
+    S.v[v.id] = { b, due: today() + DAYS[b], t: Date.now() }; save();
   }
   if (good) finished++;
   else Q.splice(Math.min(3, Q.length), 0, { v, again: true });
@@ -235,8 +236,9 @@ function settings() {
   app.innerHTML = `<h1>Налаштування</h1>
 <label>Швидкість озвучення<select data-set="rate">${opt([[0.6, "Повільно"], [0.85, "Спокійно"], [1, "Звичайно"]], S.rate)}</select></label>
 <label>Нових дієслів на день<select data-set="perDay">${opt([3, 6, 10, 15].map(n => [n, n]), S.perDay)}</select></label>
-<button data-do="test">Перевірити голос</button><div id="msg" class="msg" role="status"></div>
-<p class="dim">Озвучення і транскрипція британські. Прогрес зберігається лише в цьому браузері. Голос: <a href="https://huggingface.co/rhasspy/piper-voices" style="color:inherit">Piper, cori</a>, на основі Hi-Fi TTS (NVIDIA) і записів Cori Samuel для LibriVox, CC BY 4.0.</p><button data-do="reset">Стерти прогрес</button>`;
+<button data-do="test">Перевірити голос</button><div id="msg" class="msg" role="status"></div><section id="account"></section>
+<p class="dim">Озвучення і транскрипція британські. ${FIREBASE ? "Без входу прогрес зберігається лише в цьому браузері." : "Прогрес зберігається лише в цьому браузері."} Голос: <a href="https://huggingface.co/rhasspy/piper-voices" style="color:inherit">Piper, cori</a>, на основі Hi-Fi TTS (NVIDIA) і записів Cori Samuel для LibriVox, CC BY 4.0.</p><button data-do="reset">Стерти прогрес</button>`;
+  accountOpened();
 }
 function tab(t, v) {
   stopMic(); stopSound();
@@ -252,8 +254,9 @@ document.addEventListener("click", e => {
   else if (d.mic) listen(b, byId(d.mic), +d.i);
   else if (d.do === "start") start(); else if (d.do === "extra") start(true);
   else if (d.do === "next") { if (cur.intro) finished++; step(); }
+  else if (d.do === "login") login(); else if (d.do === "logout") logout();
   else if (d.do === "other") speak(); else if (d.do === "test") sayAll(byId("write"));
-  else if (d.do === "reset" && confirm("Стерти весь прогрес? Повернути його не можна.")) { S.v = {}; S.newCount = 0; save(); note("Прогрес стерто."); }
+  else if (d.do === "reset" && confirm(user ? "Стерти весь прогрес на всіх пристроях? Повернути його не можна." : "Стерти весь прогрес? Повернути його не можна.")) { S.v = {}; S.newCount = 0; S.reset = Date.now(); save(); note("Прогрес стерто."); }
 });
 document.addEventListener("change", e => { const k = e.target.dataset.set; if (k) { S[k] = +e.target.value; save(); } });
 document.addEventListener("submit", e => { e.preventDefault(); if (document.activeElement === $("#a1") && !$("#a2").value) return $("#a2").focus(); check(); });
